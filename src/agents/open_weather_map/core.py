@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 import requests
 
-from .types import AirPollutionResponse, ForecastResponse
+from .types import AirPollutionResponse, ForecastResponse, ReverseGeocodingResponse
 
 OPENWEATHER_ONECALL_URL = "https://api.openweathermap.org/data/2.5/forecast"
 OPENWEATHER_AIR_POLLUTION_URL = "http://api.openweathermap.org/data/2.5/air_pollution"
@@ -126,3 +126,36 @@ def get_historical_air_pollution_data(
     resp.raise_for_status()
     json_response = resp.json()
     return AirPollutionResponse.from_dict(json_response)
+
+
+def get_reverse_geocoding(
+    latitude: float, longitude: float, api_key: str, limit: int = 1, timeout: int = 30
+) -> ReverseGeocodingResponse:
+    """
+    Reverse geocoding allows to get name of the location (city name or area name) by using geografical coordinates (lat, lon).
+    The limit parameter in the API call allows you to cap how many location names you will see in the API response.
+
+    Official documentation: https://openweathermap.org/api/geocoding-api
+
+    Example of API call:
+    http://api.openweathermap.org/geo/1.0/reverse?lat=51.5098&lon=-0.1180&limit=5&appid={API key}
+
+
+    Parameters:
+    lat, lon	required	Geographical coordinates (latitude, longitude)
+    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+    limit	optional	Number of the location names in the API response (several results can be returned in the API response)
+
+    """
+    params: Dict[str, Any] = {
+        "lat": latitude,
+        "lon": longitude,
+        "appid": api_key,
+        "limit": limit,
+    }
+    resp = requests.get(
+        "http://api.openweathermap.org/geo/1.0/reverse", params=params, timeout=timeout
+    )
+    resp.raise_for_status()
+    json_response = resp.json()
+    return ReverseGeocodingResponse.from_dict(json_response)

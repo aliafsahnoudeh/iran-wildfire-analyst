@@ -210,3 +210,38 @@ class AirPollutionResponse:
             for item in data["list"]
         ]
         return cls(coord=data["coord"], list=pollution_items)
+
+
+@dataclass
+class ReverseGeocodingLocation:
+    """Location information from reverse geocoding."""
+
+    name: str
+    lat: float
+    lon: float
+    country: str
+    state: Optional[str] = None
+    local_names: Optional[dict[str, str]] = None
+
+
+@dataclass
+class ReverseGeocodingResponse:
+    """OpenWeatherMap Reverse Geocoding API response (list of locations)."""
+
+    locations: list[ReverseGeocodingLocation]
+
+    @classmethod
+    def from_dict(cls, data: list[dict]) -> "ReverseGeocodingResponse":
+        """Create ReverseGeocodingResponse from list of dicts."""
+        locations = [
+            ReverseGeocodingLocation(
+                name=item["name"],
+                lat=item["lat"],
+                lon=item["lon"],
+                country=item["country"],
+                state=item.get("state"),
+                local_names=item.get("local_names"),
+            )
+            for item in data
+        ]
+        return cls(locations=locations)
