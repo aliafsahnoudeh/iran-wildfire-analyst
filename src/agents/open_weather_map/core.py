@@ -1,63 +1,126 @@
-# ---------------------------------------------------------------------------
-# 3. OpenWeather One Call 3.0
-#    Docs: https://openweathermap.org/api/one-call-3
-#    Example:
-#    https://api.openweathermap.org/data/3.0/onecall?lat={lat}&lon={lon}&appid={API key}
-# ---------------------------------------------------------------------------
-
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict
 
 import requests
 
-OPENWEATHER_ONECALL_URL = "https://api.openweathermap.org/data/3.0/onecall"
+from .types import AirPollutionResponse, ForecastResponse
+
+OPENWEATHER_ONECALL_URL = "https://api.openweathermap.org/data/2.5/forecast"
+OPENWEATHER_AIR_POLLUTION_URL = "http://api.openweathermap.org/data/2.5/air_pollution"
 
 
+# TODO: pass the full list of parameters to the function
 def get_openweather_onecall(
     latitude: float,
     longitude: float,
     api_key: str,
-    exclude: Optional[Iterable[str]] = None,
-    units: str = "metric",
-    lang: str = "en",
     timeout: int = 30,
-) -> Dict[str, Any]:
+) -> ForecastResponse:
     """
-    Call OpenWeather One Call 3.0 for current + forecast conditions.
+    You can search weather forecast for 5 days with data every 3 hours by geographic coordinates.
+    All weather data can be obtained in JSON and XML formats.
+
+    Official documentation: https://openweathermap.org/forecast5
 
     Parameters
     ----------
-    latitude, longitude:
-        Point of interest.
-    api_key:
-        OpenWeather API key, with One Call 3.0 enabled.
-    exclude:
-        Optional iterable of sections to exclude, e.g. ["minutely", "alerts"].
-        Valid values: "current", "minutely", "hourly", "daily", "alerts".
-    units:
-        "standard", "metric", or "imperial".
-    lang:
-        Language code for textual weather descriptions.
-    timeout:
-        HTTP timeout in seconds.
+    lat	required	Latitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
+    lon	required	Longitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
+    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+    units	optional	Units of measurement. standard, metric and imperial units are available. If you do not use the units parameter, standard units will be applied by default. Learn more
+    mode	optional	Response format. JSON format is used by default. To get data in XML format use mode=xml. Learn more
+    cnt	optional	A number of timestamps, which will be returned in the API response. Learn more
+    units	optional	Units of measurement. standard, metric and imperial units are available. If you do not use the units parameter, standard units will be applied by default. Learn more
+    lang	optional	You can use the lang parameter to get the output in your language. Learn more
 
     Returns
     -------
-    dict
-        Parsed JSON response.
+    ForecastResponse
     """
     params: Dict[str, Any] = {
         "lat": latitude,
         "lon": longitude,
         "appid": api_key,
-        "units": units,
-        "lang": lang,
     }
-
-    if exclude:
-        params["exclude"] = ",".join(exclude)
 
     resp = requests.get(OPENWEATHER_ONECALL_URL, params=params, timeout=timeout)
     resp.raise_for_status()
-    return resp.json()
+    json_response = resp.json()
+    return ForecastResponse.from_dict(json_response)
+
+
+# TODO: pass the full list of parameters to the function
+def get_current_air_pollution_data(
+    latitude: float,
+    longitude: float,
+    api_key: str,
+    timeout: int = 30,
+) -> AirPollutionResponse:
+    """
+    Air Pollution API provides current and forecast air pollution data for any coordinates on the globe.
+
+    Official documentation: https://openweathermap.org/api/air-pollution
+
+    Parameters
+    ----------
+    lat	required	Latitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
+    lon	required	Longitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
+    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+
+    Returns
+    -------
+    AirPollutionResponse
+    """
+    params: Dict[str, Any] = {
+        "lat": latitude,
+        "lon": longitude,
+        "appid": api_key,
+    }
+
+    resp = requests.get(OPENWEATHER_AIR_POLLUTION_URL, params=params, timeout=timeout)
+    resp.raise_for_status()
+    json_response = resp.json()
+    return AirPollutionResponse.from_dict(json_response)
+
+
+# TODO: pass the full list of parameters to the function
+def get_historical_air_pollution_data(
+    latitude: float,
+    longitude: float,
+    start: int,
+    end: int,
+    api_key: str,
+    timeout: int = 30,
+) -> AirPollutionResponse:
+    """
+    Air Pollution API provides historical air pollution data for any coordinates on the globe.
+
+    Official documentation: https://openweathermap.org/api/air-pollution
+
+    Parameters
+    ----------
+    lat	required	Latitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
+    lon	required	Longitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
+    start	required	Start date (unix time, UTC time zone), e.g. start=1606488670
+    end	required	End date (unix time, UTC time zone), e.g. end=1606747870
+    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+
+    Returns
+    -------
+    AirPollutionResponse
+    """
+    params: Dict[str, Any] = {
+        "lat": latitude,
+        "lon": longitude,
+        "appid": api_key,
+        "start": start,
+        "end": end,
+    }
+
+    resp = requests.get(
+        OPENWEATHER_AIR_POLLUTION_URL + "/history", params=params, timeout=timeout
+    )
+    resp.raise_for_status()
+    json_response = resp.json()
+    return AirPollutionResponse.from_dict(json_response)
