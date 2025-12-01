@@ -1,5 +1,3 @@
-# src/iran_fires/firms.py
-
 import logging
 import os
 from datetime import datetime
@@ -11,13 +9,11 @@ from is_in_iran import is_in_iran
 
 from .types import RawFireData
 
-# Development mode (for YOU)
+# Development mode
 FIRE_DEV_MODE = os.getenv("FIRE_DEV_MODE", "1") == "1"
 
-# Create a module logger — not the root logger
 logger = logging.getLogger(__name__)
 
-# Only configure logging if dev mode is enabled (never for users)
 if FIRE_DEV_MODE:
     logging.basicConfig(
         level=logging.INFO,

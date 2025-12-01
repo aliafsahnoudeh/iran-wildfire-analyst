@@ -1,11 +1,4 @@
-# ---------------------------------------------------------------------------
-# 2. Open-Meteo Forecast API (no API key, free for non-commercial use)
-#    Docs: https://open-meteo.com/en/docs
-#    Example:
-#    https://api.open-meteo.com/v1/forecast?latitude=52.52&longitude=13.41&
-#        current=temperature_2m,wind_speed_10m&
-#        hourly=temperature_2m,relative_humidity_2m,wind_speed_10m
-# ---------------------------------------------------------------------------
+# https://open-meteo.com/en/docs
 
 import datetime as dt
 from typing import Any, Dict, Iterable, Optional
