@@ -159,6 +159,11 @@ def get_modis_ndvi_timeseries(
         .select("NDVI")
     )
 
+    # Check if collection is empty before calling getRegion
+    collection_size = collection.size().getInfo()
+    if collection_size == 0:
+        return pd.DataFrame(columns=["time", "ndvi"])
+
     # getRegion returns rows: [id, lat, lon, time, NDVI]
     region = collection.getRegion(point, scale).getInfo()
 
@@ -232,6 +237,11 @@ def get_gfwed_fwi_timeseries(
             .filterDate(start.isoformat(), end.isoformat())
             .select("FWI")
         )
+
+        # Check if collection is empty before calling getRegion
+        collection_size = collection.size().getInfo()
+        if collection_size == 0:
+            return pd.DataFrame(columns=["time", "FWI"])
 
         region = collection.getRegion(point, scale).getInfo()
 
