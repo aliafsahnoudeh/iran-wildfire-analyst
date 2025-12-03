@@ -30,3 +30,37 @@ class RawFireData:
     bright_ti5: float  # Brightness temperature (Kelvin) in MODIS/VIIRS band I5/T5
     frp: float  # Fire Radiative Power (MW)
     daynight: DayNight  # 'D' for day, 'N' for night detection
+
+    def to_human_readable(self) -> str:
+        """Convert fire data to a human-readable format."""
+        # Parse acquisition time (HHMM format)
+        time_str = str(self.acq_time).zfill(4)  # Ensure 4 digits
+        hour = time_str[:2]
+        minute = time_str[2:]
+
+        # Format confidence
+        confidence_map = {"l": "Low", "n": "Nominal", "h": "High"}
+        confidence_display = confidence_map.get(self.confidence, f"{self.confidence}%")
+
+        # Format day/night
+        daynight_display = "Day" if self.daynight == DayNight.DAY else "Night"
+
+        # Convert Kelvin to Celsius for readability
+        temp_ti4_c = self.bright_ti4 - 273.15
+        temp_ti5_c = self.bright_ti5 - 273.15
+
+        return f"""Fire Detection Report
+{"=" * 50}
+Location: {self.latitude:.4f}°, {self.longitude:.4f}°
+Detection Time: {self.acq_date} at {hour}:{minute} UTC ({daynight_display})
+Satellite: {self.satellite} ({self.instrument})
+Confidence: {confidence_display}
+
+Fire Characteristics:
+  - Fire Radiative Power: {self.frp:.2f} MW
+  - Brightness Temp (Band I4/T4): {temp_ti4_c:.1f}°C ({self.bright_ti4:.1f}K)
+  - Brightness Temp (Band I5/T5): {temp_ti5_c:.1f}°C ({self.bright_ti5:.1f}K)
+  - Pixel Size: {self.scan:.3f}° × {self.track:.3f}°
+
+Data Version: {self.version}
+"""
