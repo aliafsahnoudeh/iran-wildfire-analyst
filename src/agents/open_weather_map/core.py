@@ -2,21 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict
+import os
+from typing import Any, Dict, Optional
 
 import requests
+from dotenv import load_dotenv
 
 from .types import AirPollutionResponse, ForecastResponse, ReverseGeocodingResponse
 
 OPENWEATHER_ONECALL_URL = "https://api.openweathermap.org/data/2.5/forecast"
 OPENWEATHER_AIR_POLLUTION_URL = "http://api.openweathermap.org/data/2.5/air_pollution"
 
+load_dotenv()
+
 
 # TODO: pass the full list of parameters to the function
 def get_openweather_onecall(
     latitude: float,
     longitude: float,
-    api_key: str,
+    api_key: Optional[str] = None,
     timeout: int = 30,
 ) -> ForecastResponse:
     """
@@ -29,7 +33,7 @@ def get_openweather_onecall(
     ----------
     lat	required	Latitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
     lon	required	Longitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
-    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+    appid	optional	Your unique API key (you can always find it on your account page under the "API key" tab). If not provided, will use OPEN_WEATHER_MAP_API_KEY environment variable.
     units	optional	Units of measurement. standard, metric and imperial units are available. If you do not use the units parameter, standard units will be applied by default. Learn more
     mode	optional	Response format. JSON format is used by default. To get data in XML format use mode=xml. Learn more
     cnt	optional	A number of timestamps, which will be returned in the API response. Learn more
@@ -40,6 +44,13 @@ def get_openweather_onecall(
     -------
     ForecastResponse
     """
+    if api_key is None:
+        api_key = os.environ.get("OPEN_WEATHER_MAP_API_KEY")
+        if api_key is None:
+            raise ValueError(
+                "API key must be provided or set in OPEN_WEATHER_MAP_API_KEY environment variable"
+            )
+
     params: Dict[str, Any] = {
         "lat": latitude,
         "lon": longitude,
@@ -56,7 +67,7 @@ def get_openweather_onecall(
 def get_current_air_pollution_data(
     latitude: float,
     longitude: float,
-    api_key: str,
+    api_key: Optional[str] = None,
     timeout: int = 30,
 ) -> AirPollutionResponse:
     """
@@ -68,12 +79,19 @@ def get_current_air_pollution_data(
     ----------
     lat	required	Latitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
     lon	required	Longitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
-    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+    appid	optional	Your unique API key (you can always find it on your account page under the "API key" tab). If not provided, will use OPEN_WEATHER_MAP_API_KEY environment variable.
 
     Returns
     -------
     AirPollutionResponse
     """
+    if api_key is None:
+        api_key = os.environ.get("OPEN_WEATHER_MAP_API_KEY")
+        if api_key is None:
+            raise ValueError(
+                "API key must be provided or set in OPEN_WEATHER_MAP_API_KEY environment variable"
+            )
+
     params: Dict[str, Any] = {
         "lat": latitude,
         "lon": longitude,
@@ -92,7 +110,7 @@ def get_historical_air_pollution_data(
     longitude: float,
     start: int,
     end: int,
-    api_key: str,
+    api_key: Optional[str] = None,
     timeout: int = 30,
 ) -> AirPollutionResponse:
     """
@@ -106,12 +124,19 @@ def get_historical_air_pollution_data(
     lon	required	Longitude. If you need the geocoder to automatic convert city names and zip-codes to geo coordinates and the other way around, please use our Geocoding API
     start	required	Start date (unix time, UTC time zone), e.g. start=1606488670
     end	required	End date (unix time, UTC time zone), e.g. end=1606747870
-    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+    appid	optional	Your unique API key (you can always find it on your account page under the "API key" tab). If not provided, will use OPEN_WEATHER_MAP_API_KEY environment variable.
 
     Returns
     -------
     AirPollutionResponse
     """
+    if api_key is None:
+        api_key = os.environ.get("OPEN_WEATHER_MAP_API_KEY")
+        if api_key is None:
+            raise ValueError(
+                "API key must be provided or set in OPEN_WEATHER_MAP_API_KEY environment variable"
+            )
+
     params: Dict[str, Any] = {
         "lat": latitude,
         "lon": longitude,
@@ -129,7 +154,11 @@ def get_historical_air_pollution_data(
 
 
 def get_reverse_geocoding(
-    latitude: float, longitude: float, api_key: str, limit: int = 1, timeout: int = 30
+    latitude: float,
+    longitude: float,
+    api_key: Optional[str] = None,
+    limit: int = 1,
+    timeout: int = 30,
 ) -> ReverseGeocodingResponse:
     """
     Reverse geocoding allows to get name of the location (city name or area name) by using geografical coordinates (lat, lon).
@@ -143,10 +172,17 @@ def get_reverse_geocoding(
 
     Parameters:
     lat, lon	required	Geographical coordinates (latitude, longitude)
-    appid	required	Your unique API key (you can always find it on your account page under the "API key" tab)
+    appid	optional	Your unique API key (you can always find it on your account page under the "API key" tab). If not provided, will use OPEN_WEATHER_MAP_API_KEY environment variable.
     limit	optional	Number of the location names in the API response (several results can be returned in the API response)
 
     """
+    if api_key is None:
+        api_key = os.environ.get("OPEN_WEATHER_MAP_API_KEY")
+        if api_key is None:
+            raise ValueError(
+                "API key must be provided or set in OPEN_WEATHER_MAP_API_KEY environment variable"
+            )
+
     params: Dict[str, Any] = {
         "lat": latitude,
         "lon": longitude,
