@@ -195,7 +195,7 @@ class AirPollutionItem:
 class AirPollutionResponse:
     """OpenWeatherMap Air Pollution API response."""
 
-    coord: list[float]  # [longitude, latitude]
+    coord: dict[str, float]  # {'lon': longitude, 'lat': latitude}
     list: list[AirPollutionItem]
 
     @classmethod
@@ -210,6 +210,52 @@ class AirPollutionResponse:
             for item in data["list"]
         ]
         return cls(coord=data["coord"], list=pollution_items)
+
+    def to_human_readable(self) -> str:
+        """Convert air pollution data to human-readable format."""
+        aqi_labels = {
+            1: "Good",
+            2: "Fair",
+            3: "Moderate",
+            4: "Poor",
+            5: "Very Poor",
+        }
+
+        output = []
+        lon, lat = self.coord["lon"], self.coord["lat"]
+        output.append(f"Air Pollution Data for Location: [{lat:.4f}°N, {lon:.4f}°E]")
+        output.append("=" * 70)
+
+        for item in self.list:
+            from datetime import datetime
+
+            timestamp = datetime.fromtimestamp(item.dt).strftime("%Y-%m-%d %H:%M:%S")
+            aqi_label = aqi_labels.get(item.main.aqi, "Unknown")
+
+            output.append(f"\nTimestamp: {timestamp}")
+            output.append(f"Air Quality Index: {item.main.aqi} ({aqi_label})")
+            output.append("\nPollutant Concentrations (μg/m³):")
+            output.append(f"  CO (Carbon Monoxide):        {item.components.co:>10.2f}")
+            output.append(f"  NO (Nitrogen Monoxide):      {item.components.no:>10.2f}")
+            output.append(
+                f"  NO₂ (Nitrogen Dioxide):      {item.components.no2:>10.2f}"
+            )
+            output.append(f"  O₃ (Ozone):                  {item.components.o3:>10.2f}")
+            output.append(
+                f"  SO₂ (Sulphur Dioxide):       {item.components.so2:>10.2f}"
+            )
+            output.append(
+                f"  PM2.5 (Fine Particles):      {item.components.pm2_5:>10.2f}"
+            )
+            output.append(
+                f"  PM10 (Coarse Particles):     {item.components.pm10:>10.2f}"
+            )
+            output.append(
+                f"  NH₃ (Ammonia):               {item.components.nh3:>10.2f}"
+            )
+            output.append("-" * 70)
+
+        return "\n".join(output)
 
 
 @dataclass
