@@ -1,4 +1,3 @@
-import logging
 import os
 from datetime import datetime
 from typing import Optional
@@ -7,26 +6,10 @@ import pandas as pd
 from dotenv import load_dotenv
 from is_in_iran import is_in_iran
 
+from ...pipeline.logger import get_logger
 from .types import BoundingBox, RawFireData
 
-# Development mode
-FIRE_DEV_MODE = os.getenv("FIRE_DEV_MODE", "1") == "1"
-
-logger = logging.getLogger(__name__)
-
-if FIRE_DEV_MODE:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="[%(levelname)s] %(message)s",
-    )
-
-
-def _build_bbox() -> str:
-    """Return bbox string like 'lon_min,lat_min,lon_max,lat_max'."""
-    return (
-        f"{IRAN_BBOX['lon_min']},{IRAN_BBOX['lat_min']},"
-        f"{IRAN_BBOX['lon_max']},{IRAN_BBOX['lat_max']}"
-    )
+logger = get_logger()
 
 
 # Larger bbox around Iran
@@ -54,11 +37,14 @@ def _resolve_api_key(api_key: Optional[str]) -> str:
 
 
 def _build_firms_url(
-    api_key: str, bbox: str, start_date: Optional[str], end_date: Optional[str]
+    api_key: str,
+    bbox: str,
+    start_date: Optional[str],
+    end_date: Optional[str],
+    product: str = "VIIRS_NOAA20_NRT",
 ) -> str:
     """Build the FIRMS CSV API request URL."""
     base = "https://firms.modaps.eosdis.nasa.gov/api/area/csv"
-    product = "VIIRS_NOAA20_NRT"
 
     if start_date and end_date:
         d0 = datetime.strptime(start_date, "%Y-%m-%d")
@@ -85,6 +71,7 @@ def get_fires(
     bright_ti4: float = 330,
     in_iran: bool = False,
     bounding_box: BoundingBox | None = None,
+    product: str = "VIIRS_NOAA20_NRT",
 ) -> list[RawFireData]:
     """
     Query NASA FIRMS for fire detections.
@@ -96,21 +83,20 @@ def get_fires(
         greater than bright_ti4
         - in_iran: If True, only returns fires within Iran's borders. In case of passing it True, leave the bounding_box as None.
         - bounding_box: Custom bounding box to limit the search area
+        - product: FIRMS product name (e.g., 'VIIRS_NOAA20_NRT', 'VIIRS_SNPP_NRT', 'VIIRS_NOAA21_NRT')
 
     Returns a list of RawFireData with filtered fires.
     """
     key = _resolve_api_key(api_key)
     if bounding_box is None or in_iran:
         bounding_box = IRAN_BBOX
-    url = _build_firms_url(key, bounding_box.to_string(), start_date, end_date)
+    url = _build_firms_url(key, bounding_box.to_string(), start_date, end_date, product)
 
-    if FIRE_DEV_MODE:
-        logger.info(f"Requesting FIRMS CSV: {url}")
+    logger.debug(f"Requesting FIRMS CSV: {url}")
 
     df = pd.read_csv(url)
 
-    if FIRE_DEV_MODE:
-        logger.info(f"Retrieved {len(df)} raw fire records")
+    logger.debug(f"Retrieved {len(df)} raw fire records")
 
     # Apply filtering
     if in_iran or bounding_box == IRAN_BBOX:
@@ -124,8 +110,7 @@ def get_fires(
 
     filtered = df[mask].reset_index(drop=True)
 
-    if FIRE_DEV_MODE:
-        logger.info(f"Detected {len(filtered)} fires within Iran above thresholds")
+    logger.debug(f"Detected {len(filtered)} fires within Iran above thresholds")
 
     fires = [
         RawFireData(
