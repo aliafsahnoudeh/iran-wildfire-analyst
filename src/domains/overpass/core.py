@@ -1,16 +1,16 @@
 """Core functionality for Overpass API forest checking with caching."""
 
 import json
-import logging
 import time
 from datetime import datetime
 from pathlib import Path
 
 import requests
 
+from ...pipeline.logger import get_logger
 from .types import CacheConfig, CacheEntry
 
-logger = logging.getLogger(__name__)
+logger = get_logger()
 
 # Cache file location
 CACHE_DIR = Path("output")
