@@ -83,7 +83,7 @@ The system uses a DAG-based architecture with async execution, parallel enrichme
 
 - **Async/Await**: All I/O operations are non-blocking
 - **Parallel Execution**: Weather, pollution, and geocode agents run concurrently
-- **Fault Tolerance**: 
+- **Fault Tolerance**:
   - Retries with exponential backoff (configurable per node)
   - Per-node timeouts to prevent hangs
   - Optional nodes can fail without stopping pipeline
@@ -160,7 +160,7 @@ All configuration via environment variables (`.env` file):
 
 ### Required
 
-| Variable             | Description              | Example            |
+| Variable | Description | Example |
 | -Configuration
 
 Required environment variables in `.env`:
@@ -178,11 +178,12 @@ LOG_LEVEL=INFO
 ```
 
 **Telegram Setup:**
+
 1. Message [@BotFather](https://t.me/BotFather), send `/newbot`, copy token
 2. Get chat ID from `https://api.telegram.org/bot<TOKEN>/getUpdates`
 3. Test: `uv run python -m src.pipeline.cli --test-telegramry output. Example:
 
-```
+````
 🔥 HIGH: Shiraz, Fars
 🆕 Status: NEW
 
@@ -230,7 +231,8 @@ Run unit tests:
 
 ```bash
 uv run pytest tests/test_pipeline.py -v
-```
+````
+
 ✅ **Included**:
 
 - NASA FIRMS (3 VIIRS products)
@@ -253,7 +255,7 @@ uv run pytest tests/test_pipeline.py -v
 - SQLite for lightweight state (no heavy DB)
 - JProject Structure
 
-```
+````
 src/
 ├── domains/              # API integrations
 │   ├── nasa_firms/
@@ -275,3 +277,4 @@ src/
 ## License
 
 MIT
+````
