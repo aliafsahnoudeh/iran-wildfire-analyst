@@ -3,7 +3,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
 
 
 class EventStatus(str, Enum):
@@ -22,25 +21,6 @@ class Severity(str, Enum):
     MEDIUM = "MEDIUM"
     HIGH = "HIGH"
     CRITICAL = "CRITICAL"
-
-
-@dataclass
-class Detection:
-    """A single fire detection from FIRMS."""
-
-    detection_id: str
-    latitude: float
-    longitude: float
-    acq_datetime: datetime  # normalized to UTC
-    frp: float
-    confidence: str
-    bright_ti4: float
-    bright_ti5: float
-    satellite: str
-    instrument: str
-    scan: float
-    track: float
-    raw_data: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -63,57 +43,68 @@ class Event:
 class WeatherData:
     """Weather data from Open-Meteo."""
 
-    latitude: float
-    longitude: float
     current_temp: float
     current_wind_speed: float
-    max_wind_24h: Optional[float] = None
-    min_rh_24h: Optional[float] = None
-    precip_sum_24h: Optional[float] = None
-    spread_risk: Optional[float] = None  # heuristic 0-1
+    max_wind_24h: float | None = None
+    min_rh_24h: float | None = None
+    precip_sum_24h: float | None = None
+    spread_risk: float | None = None  # heuristic 0-1
 
 
 @dataclass
-class FuelData:
-    """Fuel potential from ESA WorldCover."""
+class PollutionData:
+    """Air pollution data from OpenWeatherMap."""
 
+    pm10: float | None = None
+    pm2_5: float | None = None
+    o3: float | None = None
+    no2: float | None = None
+
+
+@dataclass
+class EnrichedDetection:
+    """A fire detection from FIRMS, enriched with fuel, weather, pollution, geocoding, and scoring data.
+
+    This object flows through the pipeline and gets progressively enriched by each agent.
+    All enrichment fields are optional and added by respective agents.
+    """
+
+    # Base detection fields (from FIRMS)
+    detection_id: str
     latitude: float
     longitude: float
-    burnable_ratio: float
-    is_fuel_possible: bool
+    acq_datetime: datetime  # normalized to UTC
+    frp: float
+    confidence: str
+    bright_ti4: float
+    bright_ti5: float
+    satellite: str
+    instrument: str
+    scan: float
+    track: float
+    raw_data: dict = field(default_factory=dict)
 
+    # Fuel data (added by fuel_agent)
+    burnable_ratio: float | None = None
+    is_fuel_possible: bool | None = None
 
-@dataclass
-class GeocodeData:
-    """Reverse geocoding result."""
+    # Geocoding data (added by geocode_agent)
+    place_name: str | None = None
+    admin_area: str | None = None
+    country: str | None = None
 
-    latitude: float
-    longitude: float
-    place_name: Optional[str] = None
-    admin_area: Optional[str] = None
-    country: Optional[str] = None
-
-
-@dataclass
-class ScoringEvidence:
-    """Evidence used in scoring."""
-
-    event: Event
-    weather: Optional[WeatherData] = None
-    fuel: Optional[FuelData] = None
-    geocode: Optional[GeocodeData] = None
-
-
-@dataclass
-class ScoringResult:
-    """Result of scoring and decision logic."""
-
-    event_id: str
-    severity: Severity
-    confidence: float  # 0-1
-    should_alert: bool
+    # Scoring data (added by score_and_decide_agent)
+    severity: Severity | None = None
+    score: float | None = None
+    confidence_score: float | None = (
+        None  # Renamed to avoid conflict with confidence field
+    )
+    should_alert: bool | None = None
     reasons: list[str] = field(default_factory=list)
-    evidence: dict[str, Any] = field(default_factory=dict)
+
+    # Nested enrichment data
+    weather: WeatherData | None = None
+    pollution: PollutionData | None = None
 
 
 @dataclass
@@ -135,6 +126,6 @@ class TelegramNotification:
 
     event_id: str
     chat_id: str
-    message_id: Optional[int] = None
-    sent_at: Optional[datetime] = None
+    message_id: int | None = None
+    sent_at: datetime | None = None
     status: str = "pending"
