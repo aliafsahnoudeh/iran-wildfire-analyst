@@ -3,7 +3,7 @@
 import json
 import os
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 from dotenv import load_dotenv
@@ -33,14 +33,9 @@ async def report_writer_agent(context: DAGContext) -> dict[str, Any]:
         return {"reports": {}}
 
     output = score_result.output
-    scoring_results: list[dict] = output.get("scoring_results", [])
+    alerts = output.get("alerts", [])
 
-    # Filter to detections that should alert
-    alert_items = [
-        result for result in scoring_results if result.get("should_alert", False)
-    ]
-
-    if not alert_items:
+    if not alerts:
         logger.info("No detections require reports")
         return {"reports": {}}
 
@@ -49,33 +44,60 @@ async def report_writer_agent(context: DAGContext) -> dict[str, Any]:
 
     reports = {}
 
-    for result in alert_items:
-        detection_id = result["detection_id"]
-        # Build evidence payload from scoring result
+    for det in alerts:
+        detection_id = det.detection_id
+        # Build evidence payload from enriched detection
         evidence_payload = {
             "detection_id": detection_id,
-            "latitude": result["latitude"],
-            "longitude": result["longitude"],
-            "acq_datetime": result["acq_datetime"],
-            "severity": result["severity"],
-            "confidence": result["confidence"],
-            "score": result["score"],
-            "reasons": result["reasons"],
+            "latitude": det.latitude,
+            "longitude": det.longitude,
+            "acq_datetime": det.acq_datetime.isoformat(),
+            "frp": det.frp,
+            "confidence": det.confidence,
+            "satellite": det.satellite,
         }
 
-        # Add enrichment data from evidence dict if available
-        evidence = result.get("evidence", {})
+        # Add scoring data
+        if det.severity:
+            evidence_payload["severity"] = det.severity.value
+            evidence_payload["confidence_score"] = det.confidence_score
+            evidence_payload["score"] = det.score
+            evidence_payload["reasons"] = det.reasons
 
-        if "weather" in evidence:
-            evidence_payload["weather"] = evidence["weather"]
-
-        if "burnable_ratio" in evidence:
+        # Add fuel data
+        if det.burnable_ratio is not None:
             evidence_payload["fuel"] = {
-                "burnable_ratio": evidence["burnable_ratio"],
+                "burnable_ratio": det.burnable_ratio,
+                "is_fuel_possible": det.is_fuel_possible,
             }
 
-        if "location" in evidence:
-            evidence_payload["location"] = evidence["location"]
+        # Add weather data
+        if det.weather:
+            evidence_payload["weather"] = {
+                "current_temp": det.weather.current_temp,
+                "current_wind_speed": det.weather.current_wind_speed,
+                "max_wind_24h": det.weather.max_wind_24h,
+                "min_rh_24h": det.weather.min_rh_24h,
+                "precip_sum_24h": det.weather.precip_sum_24h,
+                "spread_risk": det.weather.spread_risk,
+            }
+
+        # Add pollution data
+        if det.pollution:
+            evidence_payload["pollution"] = {
+                "pm10": det.pollution.pm10,
+                "pm2_5": det.pollution.pm2_5,
+                "o3": det.pollution.o3,
+                "no2": det.pollution.no2,
+            }
+
+        # Add geocode data
+        if det.place_name:
+            evidence_payload["location"] = {
+                "place_name": det.place_name,
+                "admin_area": det.admin_area,
+                "country": det.country,
+            }
 
         if use_llm:
             try:
@@ -246,8 +268,7 @@ async def telegram_notifier_agent(context: DAGContext) -> dict[str, Any]:
         return {"notifications": []}
 
     output = score_result.output
-    scoring_results: list[dict] = output.get("scoring_results", [])
-    evidence_map: dict = output.get("evidence_map", {})
+    alerts = output.get("alerts", [])
 
     report_result = context.results.get("report_writer")
     reports = (
@@ -256,14 +277,7 @@ async def telegram_notifier_agent(context: DAGContext) -> dict[str, Any]:
         else {}
     )
 
-    geocode_data = evidence_map.get("geocode", {})
-
-    # Filter to detections that should alert
-    alert_items = [
-        result for result in scoring_results if result.get("should_alert", False)
-    ]
-
-    if not alert_items:
+    if not alerts:
         logger.info("No detections to notify")
         return {"notifications": []}
 
@@ -273,8 +287,8 @@ async def telegram_notifier_agent(context: DAGContext) -> dict[str, Any]:
     notifications = []
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        for result in alert_items:
-            detection_id = result["detection_id"]
+        for det in alerts:
+            detection_id = det.detection_id
             # Check if we recently notified this detection
             last_notif = store.get_last_telegram_notification(detection_id, chat_id)
             if last_notif and last_notif.sent_at:
@@ -286,12 +300,10 @@ async def telegram_notifier_agent(context: DAGContext) -> dict[str, Any]:
                     )
                     continue
 
-            # Build message
-            geocode = geocode_data.get(detection_id)
+            # Build message from enriched detection
             report = reports.get(detection_id)
             message = _build_telegram_message(
-                result,
-                geocode,
+                det,
                 report,
             )
 
@@ -359,51 +371,48 @@ async def telegram_notifier_agent(context: DAGContext) -> dict[str, Any]:
 
 
 def _build_telegram_message(
-    result: dict,
-    geocode: Optional[Any],
-    report: Optional[Report],
+    det,  # EnrichedDetection object
+    report: Report | None,
 ) -> str:
     """Build formatted Telegram message with HTML markup."""
     # Headline
-    severity = result.get("severity", "UNKNOWN")
+    severity = det.severity.value if det.severity else "UNKNOWN"
     place = "Unknown location"
-    if geocode:
-        if geocode.place_name:
-            place = geocode.place_name
-            if geocode.admin_area:
-                place += f", {geocode.admin_area}"
-        elif geocode.admin_area:
-            place = geocode.admin_area
+    if det.place_name:
+        place = det.place_name
+        if det.admin_area:
+            place += f", {det.admin_area}"
+    elif det.admin_area:
+        place = det.admin_area
 
     headline = f"🔥 <b>{severity}</b>: {place}"
 
     # Coordinates and map link
-    lat = result.get("latitude", 0)
-    lon = result.get("longitude", 0)
+    lat = det.latitude
+    lon = det.longitude
     coords_line = (
         f"📍 {lat:.4f}, {lon:.4f}\n"
         f"<a href='https://www.google.com/maps?q={lat},{lon}'>View on Google Maps</a>"
     )
 
     # Time
-    acq_time = result.get("acq_datetime", "")
+    acq_time = det.acq_datetime.isoformat()
     time_line = f"🕐 Detected: {acq_time}"
 
     # Evidence
     evidence_lines = []
-    evidence_dict = result.get("evidence", {})
 
-    # FRP from evidence if available
-    frp = evidence_dict.get("frp", 0)
-    if frp:
-        evidence_lines.append(f"🔥 FRP: {frp:.1f} MW")
+    # FRP
+    if det.frp:
+        evidence_lines.append(f"🔥 FRP: {det.frp:.1f} MW")
 
-    confidence = result.get("confidence", 0)
-    evidence_lines.append(f"✓ Confidence: {confidence:.0%}")
+    # Confidence from scoring
+    if det.confidence_score is not None:
+        evidence_lines.append(f"✓ Confidence: {det.confidence_score:.0%}")
 
-    reasons = result.get("reasons", [])
-    for reason in reasons[:3]:  # Limit to top 3
-        evidence_lines.append(f"• {reason}")
+        # Reasons from scoring
+        for reason in det.reasons[:3]:  # Limit to top 3
+            evidence_lines.append(f"• {reason}")
 
     # Report summary if available
     report_section = ""
@@ -424,8 +433,7 @@ def _build_telegram_message(
     if report_section:
         message_parts.append(report_section)
 
-    detection_id = result.get("detection_id", "unknown")
-    message_parts.append(f"\n<i>Detection ID: {detection_id}</i>")
+    message_parts.append(f"\n<i>Detection ID: {det.detection_id}</i>")
 
     return "\n".join(message_parts)
 
