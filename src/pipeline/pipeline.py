@@ -162,7 +162,7 @@ async def _write_artifacts(context, output_path: Path, run_id: str):
     """Write JSON artifacts to disk for audit."""
     timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
 
-    # Detections
+    # All detections (after filtering and normalization)
     if "filter_and_normalize" in context.results:
         result = context.results["filter_and_normalize"]
         if result.output:
@@ -188,7 +188,7 @@ async def _write_artifacts(context, output_path: Path, run_id: str):
     if "fuel" in context.results:
         fuel_result = context.results["fuel"]
         if fuel_result.output:
-            fuel_detections = fuel_result.output.get("fuel_detections", [])
+            fuel_detections = fuel_result.output.get("detections", [])
             if fuel_detections:
                 fuel_file = output_path / f"fuel_detections_{timestamp}.json"
                 fuel_data = [
@@ -199,6 +199,7 @@ async def _write_artifacts(context, output_path: Path, run_id: str):
                         "acq_datetime": d.acq_datetime.isoformat(),
                         "frp": d.frp,
                         "confidence": d.confidence,
+                        "burnable_ratio": d.burnable_ratio,
                     }
                     for d in fuel_detections
                 ]
@@ -207,21 +208,82 @@ async def _write_artifacts(context, output_path: Path, run_id: str):
                     f"Wrote {len(fuel_detections)} fuel-positive detections to {fuel_file}"
                 )
 
-    # Scoring results
+    # Scored detections (fully enriched)
     if "score_and_decide" in context.results:
         score_result = context.results["score_and_decide"]
         if score_result.output:
-            scores = score_result.output.get("scoring_results", [])
-            if scores:
-                scores_file = output_path / f"scores_{timestamp}.json"
-                scores_file.write_text(json.dumps(scores, indent=2))
-                logger.info(f"Wrote {len(scores)} scores to {scores_file}")
+            scored_detections = score_result.output.get("detections", [])
+            if scored_detections:
+                scores_file = output_path / f"enriched_detections_{timestamp}.json"
+                scores_data = [
+                    {
+                        "detection_id": d.detection_id,
+                        "latitude": d.latitude,
+                        "longitude": d.longitude,
+                        "acq_datetime": d.acq_datetime.isoformat(),
+                        "frp": d.frp,
+                        "confidence": d.confidence,
+                        "satellite": d.satellite,
+                        # Fuel data
+                        "burnable_ratio": d.burnable_ratio,
+                        "is_fuel_possible": d.is_fuel_possible,
+                        # Geocoding data
+                        "place_name": d.place_name,
+                        "admin_area": d.admin_area,
+                        "country": d.country,
+                        # Weather data
+                        "weather": {
+                            "current_temp": d.weather.current_temp,
+                            "current_wind_speed": d.weather.current_wind_speed,
+                            "max_wind_24h": d.weather.max_wind_24h,
+                            "min_rh_24h": d.weather.min_rh_24h,
+                            "precip_sum_24h": d.weather.precip_sum_24h,
+                            "spread_risk": d.weather.spread_risk,
+                        }
+                        if d.weather
+                        else None,
+                        # Pollution data
+                        "pollution": {
+                            "pm10": d.pollution.pm10,
+                            "pm2_5": d.pollution.pm2_5,
+                            "o3": d.pollution.o3,
+                            "no2": d.pollution.no2,
+                        }
+                        if d.pollution
+                        else None,
+                        # Scoring data
+                        "severity": d.severity.value if d.severity else None,
+                        "confidence_score": d.confidence_score,
+                        "should_alert": d.should_alert,
+                        "score": d.score,
+                        "reasons": d.reasons,
+                    }
+                    for d in scored_detections
+                ]
+                scores_file.write_text(json.dumps(scores_data, indent=2))
+                logger.info(
+                    f"Wrote {len(scored_detections)} enriched detections to {scores_file}"
+                )
 
             # Write alerts separately
             alerts = score_result.output.get("alerts", [])
             if alerts:
                 alerts_file = output_path / f"alerts_{timestamp}.json"
-                alerts_file.write_text(json.dumps(alerts, indent=2))
+                alerts_data = [
+                    {
+                        "detection_id": d.detection_id,
+                        "latitude": d.latitude,
+                        "longitude": d.longitude,
+                        "acq_datetime": d.acq_datetime.isoformat(),
+                        "severity": d.severity.value if d.severity else None,
+                        "confidence_score": d.confidence_score,
+                        "score": d.score,
+                        "reasons": d.reasons,
+                        "place_name": d.place_name,
+                    }
+                    for d in alerts
+                ]
+                alerts_file.write_text(json.dumps(alerts_data, indent=2))
                 logger.info(f"Wrote {len(alerts)} alerts to {alerts_file}")
         else:
             logger.warning("score_and_decide node failed, skipping scores output")
@@ -255,7 +317,7 @@ def _build_summary(context) -> dict:
     if "fuel" in context.results:
         result = context.results["fuel"]
         if result.output:
-            fuel_detections = result.output.get("fuel_detections", [])
+            fuel_detections = result.output.get("detections", [])
             summary["fuel_positive_count"] = len(fuel_detections)
 
     if "score_and_decide" in context.results:

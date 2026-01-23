@@ -5,10 +5,10 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Generator, Optional
+from typing import Generator
 
 from .logger import get_logger
-from .models import Detection, Event, EventStatus, TelegramNotification
+from .models import EnrichedDetection, Event, EventStatus, TelegramNotification
 
 logger = get_logger()
 
@@ -121,9 +121,7 @@ class StateStore:
                 (run_id, datetime.utcnow().isoformat(), "running"),
             )
 
-    def record_run_complete(
-        self, run_id: str, status: str, error: Optional[str] = None
-    ):
+    def record_run_complete(self, run_id: str, status: str, error: str | None = None):
         """Record the completion of a pipeline run."""
         with self._get_conn() as conn:
             conn.execute(
@@ -131,7 +129,7 @@ class StateStore:
                 (datetime.utcnow().isoformat(), status, error, run_id),
             )
 
-    def insert_detection(self, detection: Detection) -> bool:
+    def insert_detection(self, detection: EnrichedDetection) -> bool:
         """Insert a detection. Returns True if new, False if duplicate."""
         with self._get_conn() as conn:
             try:
@@ -166,7 +164,7 @@ class StateStore:
                 # Already exists
                 return False
 
-    def get_detection(self, detection_id: str) -> Optional[Detection]:
+    def get_detection(self, detection_id: str) -> EnrichedDetection | None:
         """Retrieve a detection by ID."""
         with self._get_conn() as conn:
             row = conn.execute(
@@ -174,7 +172,7 @@ class StateStore:
             ).fetchone()
             if not row:
                 return None
-            return Detection(
+            return EnrichedDetection(
                 detection_id=row["detection_id"],
                 latitude=row["latitude"],
                 longitude=row["longitude"],
@@ -230,7 +228,7 @@ class StateStore:
                     (event.event_id, detection_id),
                 )
 
-    def get_event(self, event_id: str) -> Optional[Event]:
+    def get_event(self, event_id: str) -> Event | None:
         """Retrieve an event by ID."""
         with self._get_conn() as conn:
             row = conn.execute(
@@ -319,7 +317,7 @@ class StateStore:
 
     def get_last_telegram_notification(
         self, event_id: str, chat_id: str
-    ) -> Optional[TelegramNotification]:
+    ) -> TelegramNotification | None:
         """Get the most recent Telegram notification for an event."""
         with self._get_conn() as conn:
             row = conn.execute(
