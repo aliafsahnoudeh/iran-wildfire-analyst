@@ -12,8 +12,10 @@ from dotenv import load_dotenv
 from .dag import DAGContext
 from .logger import get_logger
 from .models import (
-    Detection,
+    EnrichedDetection,
+    PollutionData,
     Severity,
+    WeatherData,
 )
 
 load_dotenv()
@@ -179,7 +181,7 @@ async def filter_and_normalize_agent(context: DAGContext) -> dict[str, Any]:
 
         detection_id = generate_detection_id(lat, lon, acq_datetime, raw["satellite"])
 
-        detection = Detection(
+        detection = EnrichedDetection(
             detection_id=detection_id,
             latitude=lat,
             longitude=lon,
@@ -208,29 +210,29 @@ async def filter_and_normalize_agent(context: DAGContext) -> dict[str, Any]:
 async def weather_agent(context: DAGContext) -> dict[str, Any]:
     """
     Fetch weather data for fuel-positive detections from Open-Meteo.
+    Adds weather data directly to each detection.
     """
     fuel_result = context.results.get("fuel")
     if not fuel_result or not fuel_result.output:
         logger.info("Fuel agent failed or unavailable, skipping weather")
-        return {"weather_data": {}}
+        return {"detections": []}
 
-    fuel_detections: list[Detection] = fuel_result.output.get("fuel_detections", [])
+    detections: list[EnrichedDetection] = fuel_result.output.get("detections", [])
 
-    if not fuel_detections:
+    if not detections:
         logger.info("No fuel-positive detections, skipping weather")
-        return {"weather_data": {}}
+        return {"detections": []}
 
-    logger.info(f"Fetching weather for {len(fuel_detections)} fuel-positive detections")
+    logger.info(f"Fetching weather for {len(detections)} fuel-positive detections")
 
     # Import domain function
     from ..domains.open_meteo_forecast import get_open_meteo_forecast
 
     max_retries = 3
-    weather_data = {}
     success_count = 0
     failed_count = 0
 
-    for det in fuel_detections:
+    for det in detections:
         for attempt in range(max_retries):
             try:
                 # Run in thread pool to avoid blocking
@@ -272,16 +274,15 @@ async def weather_agent(context: DAGContext) -> dict[str, Any]:
                 elif max_wind > 10:
                     spread_risk = 0.3
 
-                weather_data[det.detection_id] = {
-                    "latitude": det.latitude,
-                    "longitude": det.longitude,
-                    "current_temp": forecast.current.temperature_2m,
-                    "current_wind_speed": forecast.current.wind_speed_10m,
-                    "max_wind_24h": max_wind,
-                    "min_rh_24h": min_rh,
-                    "precip_sum_24h": precip_sum,
-                    "spread_risk": spread_risk,
-                }
+                # Add weather data directly to the detection
+                det.weather = WeatherData(
+                    current_temp=forecast.current.temperature_2m,
+                    current_wind_speed=forecast.current.wind_speed_10m,
+                    max_wind_24h=max_wind,
+                    min_rh_24h=min_rh,
+                    precip_sum_24h=precip_sum,
+                    spread_risk=spread_risk,
+                )
                 success_count += 1
                 break  # Success, exit retry loop
 
@@ -298,9 +299,9 @@ async def weather_agent(context: DAGContext) -> dict[str, Any]:
                     )
 
     logger.info(
-        f"Fetched weather for {success_count}/{len(fuel_detections)} detections, {failed_count} failed"
+        f"Fetched weather for {success_count}/{len(detections)} detections, {failed_count} failed"
     )
-    return {"weather_data": weather_data}
+    return {"detections": detections}
 
 
 # ============================================================================
@@ -313,13 +314,13 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
     Check fuel potential for all detections.
     Process in chunks of 10 to respect API concurrency limits.
     Filter to only locations with is_wildfire_fuel_potential == True.
-    Returns filtered detections with fuel data.
+    Adds fuel data to each detection and filters to fuel-positive only.
     """
     filter_result = context.results["filter_and_normalize"].output
-    detections: list[Detection] = filter_result["detections"]
+    detections: list[EnrichedDetection] = filter_result["detections"]
 
     if not detections:
-        return {"fuel_detections": [], "fuel_data": {}}
+        return {"detections": []}
 
     logger.info(
         f"Checking fuel potential for {len(detections)} detections (chunk size: 10)"
@@ -332,8 +333,7 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
     min_ratio = context.shared_data.get("fuel_min_ratio", 0.4)
     max_retries = 3
 
-    fuel_data = {}
-    fuel_detections = []
+    fuel_positive_detections = []
     chunk_size = 10
     processed = 0
     failed = 0
@@ -343,6 +343,9 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
         logger.info(
             f"Processing fuel chunk {i // chunk_size + 1}/{(len(detections) + chunk_size - 1) // chunk_size}"
         )
+
+        if i >= 1:
+            break  # TEMP: process only first chunk for testing
 
         for det in chunk:
             for attempt in range(max_retries):
@@ -367,13 +370,10 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
                     )
 
                     if is_fuel:  # Only keep fuel-positive detections
-                        fuel_data[det.detection_id] = {
-                            "latitude": det.latitude,
-                            "longitude": det.longitude,
-                            "burnable_ratio": ratio,
-                            "is_fuel_possible": True,
-                        }
-                        fuel_detections.append(det)
+                        # Add fuel data directly to the detection
+                        det.burnable_ratio = ratio
+                        det.is_fuel_possible = True
+                        fuel_positive_detections.append(det)
                     break  # Success, exit retry loop
 
                 except Exception as e:
@@ -391,10 +391,10 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
                         )
 
     logger.info(
-        f"Fuel filtering: {len(fuel_detections)} fuel-positive detections (out of {len(detections)}), "
+        f"Fuel filtering: {len(fuel_positive_detections)} fuel-positive detections (out of {len(detections)}), "
         f"processed: {processed}, failed/timeout: {failed}"
     )
-    return {"fuel_detections": fuel_detections, "fuel_data": fuel_data}
+    return {"detections": fuel_positive_detections}
 
 
 # ============================================================================
@@ -409,32 +409,32 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
 
 async def pollution_agent(context: DAGContext) -> dict[str, Any]:
     """
-    Fetch air quality data for fuel-positive detections from Open-Meteo AQI.
+    Fetch air quality data for fuel-positive detections from OpenWeatherMap.
+    Adds pollution data directly to each detection.
     """
     fuel_result = context.results.get("fuel")
     if not fuel_result or not fuel_result.output:
         logger.info("Fuel agent failed or unavailable, skipping pollution")
-        return {"pollution_data": {}}
+        return {"detections": []}
 
-    fuel_detections: list[Detection] = fuel_result.output.get("fuel_detections", [])
+    detections: list[EnrichedDetection] = fuel_result.output.get("detections", [])
 
-    if not fuel_detections:
+    if not detections:
         logger.info("No fuel-positive detections, skipping pollution")
-        return {"pollution_data": {}}
+        return {"detections": []}
 
     logger.info(
-        f"Fetching pollution data for {len(fuel_detections)} fuel-positive detections"
+        f"Fetching pollution data for {len(detections)} fuel-positive detections"
     )
 
     # Import domain function
     from ..domains.open_weather_map import get_current_air_pollution_data
 
     max_retries = 3
-    pollution_data = {}
     success_count = 0
     failed_count = 0
 
-    for det in fuel_detections:
+    for det in detections:
         for attempt in range(max_retries):
             try:
                 # Run in thread pool to avoid blocking
@@ -451,14 +451,13 @@ async def pollution_agent(context: DAGContext) -> dict[str, Any]:
                 # Extract current air quality components
                 if air_pollution.list and len(air_pollution.list) > 0:
                     components = air_pollution.list[0].components
-                    pollution_data[det.detection_id] = {
-                        "latitude": det.latitude,
-                        "longitude": det.longitude,
-                        "pm10": components.pm10,
-                        "pm2_5": components.pm2_5,
-                        "o3": components.o3,
-                        "no2": components.no2,
-                    }
+                    # Add pollution data directly to the detection
+                    det.pollution = PollutionData(
+                        pm10=components.pm10,
+                        pm2_5=components.pm2_5,
+                        o3=components.o3,
+                        no2=components.no2,
+                    )
                     success_count += 1
                 else:
                     logger.warning(
@@ -470,7 +469,8 @@ async def pollution_agent(context: DAGContext) -> dict[str, Any]:
             except Exception as e:
                 if attempt < max_retries - 1:
                     logger.debug(
-                        f"Pollution fetch attempt {attempt + 1}/{max_retries} failed for ({det.latitude}, {det.longitude}): {e}, retrying..."
+                        f"Pollution fetch attempt {attempt + 1}/{max_retries} failed for "
+                        f"({det.latitude}, {det.longitude}): {e}, retrying..."
                     )
                     await asyncio.sleep(0.5)
                 else:
@@ -480,9 +480,9 @@ async def pollution_agent(context: DAGContext) -> dict[str, Any]:
                     )
 
     logger.info(
-        f"Fetched pollution data for {success_count}/{len(fuel_detections)} detections, {failed_count} failed"
+        f"Fetched pollution data for {success_count}/{len(detections)} detections, {failed_count} failed"
     )
-    return {"pollution_data": pollution_data}
+    return {"detections": detections}
 
 
 # ============================================================================
@@ -493,34 +493,34 @@ async def pollution_agent(context: DAGContext) -> dict[str, Any]:
 async def geocode_agent(context: DAGContext) -> dict[str, Any]:
     """
     Reverse geocode fuel-positive detections to get place names.
+    Adds geocode data directly to each detection.
     """
     fuel_result = context.results.get("fuel")
     if not fuel_result or not fuel_result.output:
         logger.info("Fuel agent failed or unavailable, skipping geocoding")
-        return {"geocode_data": {}}
+        return {"detections": []}
 
-    fuel_detections: list[Detection] = fuel_result.output.get("fuel_detections", [])
+    detections: list[EnrichedDetection] = fuel_result.output.get("detections", [])
 
-    api_key = os.getenv("OPENWEATHERMAP_API_KEY")
+    api_key = os.getenv("OPEN_WEATHER_MAP_API_KEY")
     if not api_key:
         logger.info("OpenWeatherMap API key not set, skipping geocoding")
-        return {"geocode_data": {}}
+        return {"detections": detections}
 
-    if not fuel_detections:
+    if not detections:
         logger.info("No fuel-positive detections, skipping geocoding")
-        return {"geocode_data": {}}
+        return {"detections": []}
 
-    logger.info(f"Geocoding {len(fuel_detections)} fuel-positive detections")
+    logger.info(f"Geocoding {len(detections)} fuel-positive detections")
 
     # Import domain function
     from ..domains.open_weather_map import get_reverse_geocoding
 
     max_retries = 3
-    geocode_data = {}
     success_count = 0
     failed_count = 0
 
-    for det in fuel_detections:
+    for det in detections:
         for attempt in range(max_retries):
             try:
                 # Run in thread pool to avoid blocking
@@ -538,13 +538,10 @@ async def geocode_agent(context: DAGContext) -> dict[str, Any]:
                 # Extract location data from response
                 if geocode_response.locations and len(geocode_response.locations) > 0:
                     loc = geocode_response.locations[0]
-                    geocode_data[det.detection_id] = {
-                        "latitude": det.latitude,
-                        "longitude": det.longitude,
-                        "place_name": loc.name,
-                        "admin_area": loc.state or "",
-                        "country": loc.country,
-                    }
+                    # Add geocode data directly to the detection
+                    det.place_name = loc.name
+                    det.admin_area = loc.state or ""
+                    det.country = loc.country
                     success_count += 1
                 else:
                     logger.warning(
@@ -566,9 +563,9 @@ async def geocode_agent(context: DAGContext) -> dict[str, Any]:
                     )
 
     logger.info(
-        f"Geocoded {success_count}/{len(fuel_detections)} detections, {failed_count} failed"
+        f"Geocoded {success_count}/{len(detections)} detections, {failed_count} failed"
     )
-    return {"geocode_data": geocode_data}
+    return {"detections": detections}
 
 
 # ============================================================================
@@ -579,61 +576,28 @@ async def geocode_agent(context: DAGContext) -> dict[str, Any]:
 async def score_and_decide_agent(context: DAGContext) -> dict[str, Any]:
     """
     Score fuel-positive detections and decide which to alert on.
+    Adds scoring data directly to each detection.
     """
-    # Get fuel-positive detections
+    # Get detections from fuel agent - all enrichment agents modify the same list
     fuel_result = context.results.get("fuel")
     if not fuel_result or not fuel_result.output:
         logger.warning("Fuel agent failed or missing, cannot score detections")
-        return {"scoring_results": [], "alerts": []}
+        return {"detections": [], "alerts": []}
 
-    fuel_detections: list[Detection] = fuel_result.output.get("fuel_detections", [])
-    if not fuel_detections:
+    detections: list[EnrichedDetection] = fuel_result.output.get("detections", [])
+
+    if not detections:
         logger.info("No fuel-positive detections to score")
-        return {"scoring_results": [], "alerts": []}
+        return {"detections": [], "alerts": []}
 
-    # Get enrichment data
-    weather_result = context.results.get("weather")
-    pollution_result = context.results.get("pollution")
-    geocode_result = context.results.get("geocode")
+    logger.info(f"Scoring {len(detections)} enriched detections")
 
-    weather_data: dict = (
-        weather_result.output.get("weather_data", {})
-        if weather_result and weather_result.output
-        else {}
-    )
-    pollution_data: dict = (
-        pollution_result.output.get("pollution_data", {})
-        if pollution_result and pollution_result.output
-        else {}
-    )
-    geocode_data: dict = (
-        geocode_result.output.get("geocode_data", {})
-        if geocode_result and geocode_result.output
-        else {}
-    )
-    fuel_data: dict = fuel_result.output.get("fuel_data", {})
-
-    if not weather_data:
-        logger.warning("Weather data unavailable, scoring without weather context")
-    if not pollution_data:
-        logger.info("Pollution data unavailable, scoring without pollution context")
-    if not geocode_data:
-        logger.info("Geocode data unavailable, scoring without location names")
-
-    scoring_results = []
     alerts = []
 
-    for det in fuel_detections:
-        # Get enrichment for this detection
-        weather = weather_data.get(det.detection_id, {})
-        pollution = pollution_data.get(det.detection_id, {})
-        geocode = geocode_data.get(det.detection_id, {})
-        fuel = fuel_data.get(det.detection_id, {})
-
+    for det in detections:
         # Scoring logic
         score = 0.0
         reasons = []
-        evidence_dict = {}
 
         # FRP contribution (Fire Radiative Power)
         if det.frp > 100:
@@ -645,7 +609,6 @@ async def score_and_decide_agent(context: DAGContext) -> dict[str, Any]:
         elif det.frp > 20:
             score += 10
             reasons.append(f"Low FRP ({det.frp:.1f} MW)")
-        evidence_dict["frp"] = det.frp
 
         # Confidence contribution
         if det.confidence in ["h", "high"]:
@@ -653,43 +616,36 @@ async def score_and_decide_agent(context: DAGContext) -> dict[str, Any]:
             reasons.append("High confidence detection")
         elif det.confidence in ["n", "nominal"]:
             score += 10
-        evidence_dict["confidence"] = det.confidence
 
         # Fuel contribution (already filtered to fuel-positive)
-        burnable_ratio = fuel.get("burnable_ratio", 0)
-        if burnable_ratio > 0.6:
-            score += 20
-            reasons.append(f"High fuel load ({burnable_ratio:.0%})")
-        elif burnable_ratio > 0.4:
-            score += 10
-            reasons.append(f"Moderate fuel load ({burnable_ratio:.0%})")
-        evidence_dict["burnable_ratio"] = burnable_ratio
+        if det.burnable_ratio is not None:
+            burnable_ratio = det.burnable_ratio
+            if burnable_ratio > 0.6:
+                score += 20
+                reasons.append(f"High fuel load ({burnable_ratio:.0%})")
+            elif burnable_ratio > 0.4:
+                score += 10
+                reasons.append(f"Moderate fuel load ({burnable_ratio:.0%})")
 
         # Weather contribution
-        if weather:
-            spread_risk = weather.get("spread_risk", 0)
+        if det.weather:
+            spread_risk = det.weather.spread_risk or 0
             if spread_risk > 0.6:
                 score += 25
                 reasons.append(
-                    f"High spread risk (wind: {weather.get('max_wind_24h', 0):.1f} km/h, "
-                    f"RH: {weather.get('min_rh_24h', 0):.0f}%)"
+                    f"High spread risk (wind: {det.weather.max_wind_24h or 0:.1f} km/h, "
+                    f"RH: {det.weather.min_rh_24h or 0:.0f}%)"
                 )
             elif spread_risk > 0.3:
                 score += 10
                 reasons.append("Moderate spread risk")
-            evidence_dict["weather"] = weather
 
         # Pollution contribution (optional)
-        if pollution:
-            pm2_5 = pollution.get("pm2_5", 0)
+        if det.pollution and det.pollution.pm2_5:
+            pm2_5 = det.pollution.pm2_5
             if pm2_5 > 50:  # Elevated PM2.5 could indicate smoke
                 score += 5
                 reasons.append(f"Elevated PM2.5 ({pm2_5:.1f} µg/m³)")
-            evidence_dict["pollution"] = pollution
-
-        # Geocode info (for context, doesn't affect score)
-        if geocode:
-            evidence_dict["location"] = geocode
 
         # Determine severity
         if score >= 80:
@@ -707,35 +663,19 @@ async def score_and_decide_agent(context: DAGContext) -> dict[str, Any]:
         # Alert decision - alert on HIGH and CRITICAL
         should_alert = severity in [Severity.HIGH, Severity.CRITICAL]
 
-        result = {
-            "detection_id": det.detection_id,
-            "latitude": det.latitude,
-            "longitude": det.longitude,
-            "acq_datetime": det.acq_datetime.isoformat(),
-            "severity": severity.value,
-            "confidence": confidence,
-            "should_alert": should_alert,
-            "score": score,
-            "reasons": reasons,
-            "evidence": evidence_dict,
-        }
-        scoring_results.append(result)
+        # Add scoring data directly to the detection
+        det.severity = severity
+        det.confidence_score = confidence
+        det.should_alert = should_alert
+        det.score = score
+        det.reasons = reasons
 
         if should_alert:
-            alerts.append(result)
+            alerts.append(det)
 
-    logger.info(f"Scored {len(scoring_results)} detections, {len(alerts)} should alert")
-
-    # Build evidence map for report_writer and telegram_notifier
-    evidence_map = {
-        "fuel": fuel_data,
-        "weather": weather_data,
-        "pollution": pollution_data,
-        "geocode": geocode_data,
-    }
+    logger.info(f"Scored {len(detections)} detections, {len(alerts)} should alert")
 
     return {
-        "scoring_results": scoring_results,
+        "detections": detections,
         "alerts": alerts,
-        "evidence_map": evidence_map,
     }
