@@ -2,12 +2,15 @@
 
 import asyncio
 import hashlib
+import json
 import os
 from datetime import datetime
 from math import atan2, cos, radians, sin, sqrt
 from typing import Any
 
 from dotenv import load_dotenv
+from google import genai
+from google.genai.types import GenerateContentConfig
 
 from .dag import DAGContext
 from .logger import get_logger
@@ -20,6 +23,13 @@ from .models import (
 
 load_dotenv()
 logger = get_logger()
+
+# Configure Gemini
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+if GEMINI_API_KEY:
+    genai_client = genai.Client(api_key=GEMINI_API_KEY)
+else:
+    genai_client = None
 
 
 # ============================================================================
@@ -573,9 +583,248 @@ async def geocode_agent(context: DAGContext) -> dict[str, Any]:
 # ============================================================================
 
 
+async def _analyze_detection_with_llm(detection: EnrichedDetection) -> dict[str, Any]:
+    """
+    Use Gemini LLM to analyze a wildfire detection and determine its severity.
+
+    Returns:
+        dict with keys: score (float), severity (str), reasons (list[str]), should_alert (bool)
+    """
+    if not GEMINI_API_KEY:
+        logger.warning(
+            "Gemini API key not configured, falling back to rule-based scoring"
+        )
+        return _fallback_scoring(detection)
+
+    # Prepare detection data for LLM
+    detection_data = {
+        "location": {
+            "latitude": detection.latitude,
+            "longitude": detection.longitude,
+            "place_name": detection.place_name or "Unknown",
+            "admin_area": detection.admin_area or "Unknown",
+            "country": detection.country or "Unknown",
+        },
+        "detection_info": {
+            "satellite": detection.satellite,
+            "instrument": detection.instrument,
+            "datetime": detection.acq_datetime.isoformat(),
+            "confidence": detection.confidence,
+        },
+        "fire_metrics": {
+            "frp": detection.frp,  # Fire Radiative Power in MW
+            "bright_ti4": detection.bright_ti4,  # Brightness temperature band 4
+            "bright_ti5": detection.bright_ti5,  # Brightness temperature band 5
+        },
+        "fuel_data": {
+            "is_fuel_possible": detection.is_fuel_possible,
+            "burnable_ratio": detection.burnable_ratio,
+        },
+    }
+
+    # Add weather data if available
+    if detection.weather:
+        detection_data["weather"] = {
+            "current_temp_celsius": detection.weather.current_temp,
+            "current_wind_speed_kmh": detection.weather.current_wind_speed,
+            "max_wind_24h_kmh": detection.weather.max_wind_24h,
+            "min_relative_humidity_24h_percent": detection.weather.min_rh_24h,
+            "precipitation_sum_24h_mm": detection.weather.precip_sum_24h,
+            "spread_risk": detection.weather.spread_risk,
+        }
+
+    # Add pollution data if available
+    if detection.pollution:
+        detection_data["air_quality"] = {
+            "pm10": detection.pollution.pm10,
+            "pm2_5": detection.pollution.pm2_5,
+            "o3": detection.pollution.o3,
+            "no2": detection.pollution.no2,
+        }
+
+    # Create prompt for Gemini
+    prompt = f"""You are an expert wildfire analyst. Analyze this satellite wildfire detection and assess its severity and alerting priority.
+
+Detection Data:
+{json.dumps(detection_data, indent=2)}
+
+Context:
+- FRP (Fire Radiative Power): Higher values (>50 MW) indicate more intense fires
+- Confidence levels: 'h'/'high' = most reliable, 'n'/'nominal' = moderate, 'l'/'low' = least reliable
+- Burnable ratio: Percentage of vegetation that can fuel a wildfire (higher = more dangerous)
+- Spread risk: 0-1 score based on weather conditions (high wind + low humidity + no rain = high risk)
+- PM2.5 and PM10: Particulate matter that increases with smoke
+
+Task:
+Evaluate this detection and provide:
+1. A severity level: CRITICAL, HIGH, MEDIUM, or LOW
+2. A numerical score (0-100) representing the overall threat level
+3. Specific reasons for your assessment (3-5 key factors)
+4. Whether this detection should trigger an alert (true/false)
+
+Consider:
+- Fire intensity (FRP, brightness)
+- Detection reliability (confidence, satellite quality)
+- Fuel availability (burnable ratio)
+- Weather conditions (wind speed, humidity, precipitation)
+- Spread potential
+- Air quality indicators
+
+Respond ONLY with valid JSON in this exact format:
+{{
+  "severity": "CRITICAL|HIGH|MEDIUM|LOW",
+  "score": 0-100,
+  "reasons": ["reason 1", "reason 2", "reason 3"],
+  "should_alert": true/false
+}}"""
+
+    try:
+        if not genai_client:
+            logger.warning(
+                "Gemini client not initialized, falling back to rule-based scoring"
+            )
+            return _fallback_scoring(detection)
+
+        # Run in thread pool to avoid blocking
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(
+            None,
+            lambda: genai_client.models.generate_content(
+                model="gemini-2.0-flash-exp",
+                contents=prompt,
+                config=GenerateContentConfig(
+                    temperature=0.3,  # Lower temperature for more consistent results
+                    max_output_tokens=500,
+                ),
+            ),
+        )
+
+        # Parse response
+        response_text = response.text.strip()
+
+        # Try to extract JSON from response (handle markdown code blocks)
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
+            response_text = response_text.split("```")[1].split("```")[0].strip()
+
+        result = json.loads(response_text)
+
+        logger.debug(f"LLM response: {json.dumps(result, indent=2)}")
+
+        # Validate and normalize the response
+        severity = result.get("severity", "MEDIUM").upper()
+        if severity not in ["CRITICAL", "HIGH", "MEDIUM", "LOW"]:
+            severity = "MEDIUM"
+
+        score = float(result.get("score", 50))
+        score = max(0, min(100, score))  # Clamp to 0-100
+
+        reasons = result.get("reasons", [])
+        if not isinstance(reasons, list):
+            reasons = [str(reasons)]
+
+        should_alert = bool(
+            result.get("should_alert", severity in ["CRITICAL", "HIGH"])
+        )
+
+        logger.debug(
+            f"LLM analysis for detection at ({detection.latitude}, {detection.longitude}): "
+            f"severity={severity}, score={score:.1f}, alert={should_alert}"
+        )
+
+        return {
+            "score": score,
+            "severity": severity,
+            "reasons": reasons,
+            "should_alert": should_alert,
+        }
+
+    except Exception as e:
+        logger.error(
+            f"LLM analysis failed for detection: {e}, falling back to rule-based scoring"
+        )
+        return _fallback_scoring(detection)
+
+
+def _fallback_scoring(detection: EnrichedDetection) -> dict[str, Any]:
+    """
+    Fallback rule-based scoring when LLM is unavailable.
+    """
+    score = 0.0
+    reasons = []
+
+    # FRP contribution
+    if detection.frp > 100:
+        score += 30
+        reasons.append(f"High FRP ({detection.frp:.1f} MW)")
+    elif detection.frp > 50:
+        score += 20
+        reasons.append(f"Moderate FRP ({detection.frp:.1f} MW)")
+    elif detection.frp > 20:
+        score += 10
+        reasons.append(f"Low FRP ({detection.frp:.1f} MW)")
+
+    # Confidence contribution
+    if detection.confidence in ["h", "high"]:
+        score += 15
+        reasons.append("High confidence detection")
+    elif detection.confidence in ["n", "nominal"]:
+        score += 10
+
+    # Fuel contribution
+    if detection.burnable_ratio is not None:
+        burnable_ratio = detection.burnable_ratio
+        if burnable_ratio > 0.6:
+            score += 20
+            reasons.append(f"High fuel load ({burnable_ratio:.0%})")
+        elif burnable_ratio > 0.4:
+            score += 10
+            reasons.append(f"Moderate fuel load ({burnable_ratio:.0%})")
+
+    # Weather contribution
+    if detection.weather:
+        spread_risk = detection.weather.spread_risk or 0
+        if spread_risk > 0.6:
+            score += 25
+            reasons.append(
+                f"High spread risk (wind: {detection.weather.max_wind_24h or 0:.1f} km/h, "
+                f"RH: {detection.weather.min_rh_24h or 0:.0f}%)"
+            )
+        elif spread_risk > 0.3:
+            score += 10
+            reasons.append("Moderate spread risk")
+
+    # Pollution contribution
+    if detection.pollution and detection.pollution.pm2_5:
+        pm2_5 = detection.pollution.pm2_5
+        if pm2_5 > 50:
+            score += 5
+            reasons.append(f"Elevated PM2.5 ({pm2_5:.1f} µg/m³)")
+
+    # Determine severity
+    if score >= 80:
+        severity = "CRITICAL"
+    elif score >= 60:
+        severity = "HIGH"
+    elif score >= 40:
+        severity = "MEDIUM"
+    else:
+        severity = "LOW"
+
+    should_alert = severity in ["HIGH", "CRITICAL"]
+
+    return {
+        "score": score,
+        "severity": severity,
+        "reasons": reasons,
+        "should_alert": should_alert,
+    }
+
+
 async def score_and_decide_agent(context: DAGContext) -> dict[str, Any]:
     """
-    Score fuel-positive detections and decide which to alert on.
+    Score fuel-positive detections using Gemini LLM and decide which to alert on.
     Adds scoring data directly to each detection.
     """
     # Get detections from fuel agent - all enrichment agents modify the same list
@@ -590,88 +839,55 @@ async def score_and_decide_agent(context: DAGContext) -> dict[str, Any]:
         logger.info("No fuel-positive detections to score")
         return {"detections": [], "alerts": []}
 
-    logger.info(f"Scoring {len(detections)} enriched detections")
+    logger.info(f"Scoring {len(detections)} enriched detections using Gemini LLM")
 
     alerts = []
 
+    # Process detections with LLM analysis
     for det in detections:
-        # Scoring logic
-        score = 0.0
-        reasons = []
+        try:
+            # Get LLM analysis
+            analysis = await _analyze_detection_with_llm(det)
 
-        # FRP contribution (Fire Radiative Power)
-        if det.frp > 100:
-            score += 30
-            reasons.append(f"High FRP ({det.frp:.1f} MW)")
-        elif det.frp > 50:
-            score += 20
-            reasons.append(f"Moderate FRP ({det.frp:.1f} MW)")
-        elif det.frp > 20:
-            score += 10
-            reasons.append(f"Low FRP ({det.frp:.1f} MW)")
+            # Map severity string to enum
+            severity_map = {
+                "CRITICAL": Severity.CRITICAL,
+                "HIGH": Severity.HIGH,
+                "MEDIUM": Severity.MEDIUM,
+                "LOW": Severity.LOW,
+            }
+            severity = severity_map.get(analysis["severity"], Severity.MEDIUM)
 
-        # Confidence contribution
-        if det.confidence in ["h", "high"]:
-            score += 15
-            reasons.append("High confidence detection")
-        elif det.confidence in ["n", "nominal"]:
-            score += 10
+            # Add scoring data directly to the detection
+            det.severity = severity
+            det.confidence_score = min(analysis["score"] / 100.0, 1.0)
+            det.should_alert = analysis["should_alert"]
+            det.score = analysis["score"]
+            det.reasons = analysis["reasons"]
 
-        # Fuel contribution (already filtered to fuel-positive)
-        if det.burnable_ratio is not None:
-            burnable_ratio = det.burnable_ratio
-            if burnable_ratio > 0.6:
-                score += 20
-                reasons.append(f"High fuel load ({burnable_ratio:.0%})")
-            elif burnable_ratio > 0.4:
-                score += 10
-                reasons.append(f"Moderate fuel load ({burnable_ratio:.0%})")
+            if det.should_alert:
+                alerts.append(det)
 
-        # Weather contribution
-        if det.weather:
-            spread_risk = det.weather.spread_risk or 0
-            if spread_risk > 0.6:
-                score += 25
-                reasons.append(
-                    f"High spread risk (wind: {det.weather.max_wind_24h or 0:.1f} km/h, "
-                    f"RH: {det.weather.min_rh_24h or 0:.0f}%)"
-                )
-            elif spread_risk > 0.3:
-                score += 10
-                reasons.append("Moderate spread risk")
+        except Exception as e:
+            logger.error(
+                f"Failed to score detection at ({det.latitude}, {det.longitude}): {e}"
+            )
+            # Use fallback scoring
+            analysis = _fallback_scoring(det)
+            severity_map = {
+                "CRITICAL": Severity.CRITICAL,
+                "HIGH": Severity.HIGH,
+                "MEDIUM": Severity.MEDIUM,
+                "LOW": Severity.LOW,
+            }
+            det.severity = severity_map.get(analysis["severity"], Severity.MEDIUM)
+            det.confidence_score = min(analysis["score"] / 100.0, 1.0)
+            det.should_alert = analysis["should_alert"]
+            det.score = analysis["score"]
+            det.reasons = analysis["reasons"]
 
-        # Pollution contribution (optional)
-        if det.pollution and det.pollution.pm2_5:
-            pm2_5 = det.pollution.pm2_5
-            if pm2_5 > 50:  # Elevated PM2.5 could indicate smoke
-                score += 5
-                reasons.append(f"Elevated PM2.5 ({pm2_5:.1f} µg/m³)")
-
-        # Determine severity
-        if score >= 80:
-            severity = Severity.CRITICAL
-        elif score >= 60:
-            severity = Severity.HIGH
-        elif score >= 40:
-            severity = Severity.MEDIUM
-        else:
-            severity = Severity.LOW
-
-        # Confidence (normalized 0-1)
-        confidence = min(score / 100.0, 1.0)
-
-        # Alert decision - alert on HIGH and CRITICAL
-        should_alert = severity in [Severity.HIGH, Severity.CRITICAL]
-
-        # Add scoring data directly to the detection
-        det.severity = severity
-        det.confidence_score = confidence
-        det.should_alert = should_alert
-        det.score = score
-        det.reasons = reasons
-
-        if should_alert:
-            alerts.append(det)
+            if det.should_alert:
+                alerts.append(det)
 
     logger.info(f"Scored {len(detections)} detections, {len(alerts)} should alert")
 
