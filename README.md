@@ -23,22 +23,22 @@ The architecture implements a directed acyclic graph (DAG) executor with async/a
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ 1. FIRMS Ingest                                                 │
-│    • Query 3 VIIRS products (NOAA-20, S-NPP, NOAA-21)          │
-│    • Fetch last 24h (or custom date range with --since/--until)│
+│    • Query 3 VIIRS products (NOAA-20, S-NPP, NOAA-21)           │
+│    • Fetch last 24h (or custom date range with --since/--until) │
 │    • Return raw detection list                                  │
 └────────────────────────┬────────────────────────────────────────┘
                          │
 ┌────────────────────────▼────────────────────────────────────────┐
 │ 2. Filter & Normalize                                           │
 │    • Validate detection structure                               │
-│    • Filter to Iran bounding box (44,25,63,40)                 │
+│    • Filter to Iran bounding box (44,25,63,40)                  │
 │    • Normalize timestamps to UTC                                │
 │    • Create Detection objects with IDs                          │
 └────────────────────────┬────────────────────────────────────────┘
                          │
 ┌────────────────────────▼────────────────────────────────────────┐
 │ 3. Fuel Analysis (Critical Node)                                │
-│    • Query Planetary Computer (ESA WorldCover 11x11 window)    │
+│    • Query Planetary Computer (ESA WorldCover 11x11 window)     │
 │    • Chunk requests to avoid rate limits                        │
 │    • Calculate burnable vegetation ratio per location           │
 │    • Filter out non-fuel detections (< 40% threshold)           │
@@ -47,23 +47,23 @@ The architecture implements a directed acyclic graph (DAG) executor with async/a
                          │
          ┌───────────────┼───────────────┬────────────────────────┐
          │               │               │                        │
-┌────────▼────────┐ ┌───▼────────┐ ┌────▼────────┐              │
-│ 4a. Weather     │ │ 4b. Pollut.│ │ 4c. Geocode │ (Parallel    │
-│ • Open-Meteo    │ │ • Open-    │ │ • OpenWeath.│  Enrichment) │
-│ • Wind speed    │ │   Meteo    │ │ • Reverse   │              │
-│ • Humidity      │ │ • AQI      │ │   geocoding │              │
-│ • Precip        │ │ • PM2.5    │ │ • City/prov.│              │
-│ • Temperature   │ │            │ │   names     │              │
-│ [Optional]      │ │ [Optional] │ │ [Optional]  │              │
-└────────┬────────┘ └───┬────────┘ └────┬────────┘              │
+┌────────▼────────┐ ┌───▼────────┐ ┌────▼────────┐                │
+│ 4a. Weather     │ │ 4b. Pollut.│ │ 4c. Geocode │ (Parallel      │
+│ • Open-Meteo    │ │ • Open-    │ │ • OpenWeath.│  Enrichment)   │
+│ • Wind speed    │ │   Meteo    │ │ • Reverse   │                │
+│ • Humidity      │ │ • AQI      │ │   geocoding │                │
+│ • Precip        │ │ • PM2.5    │ │ • City/prov.│                │
+│ • Temperature   │ │            │ │   names     │                │
+│ [Optional]      │ │ [Optional] │ │ [Optional]  │                │
+└────────┬────────┘ └───┬────────┘ └────┬────────┘                │
          │               │               │                        │
          └───────────────┼───────────────┴────────────────────────┘
                          │
 ┌────────────────────────▼────────────────────────────────────────┐
 │ 5. Score & Decide                                               │
-│    • Calculate severity score (LOW/MEDIUM/HIGH/CRITICAL)       │
+│    • Calculate severity score (LOW/MEDIUM/HIGH/CRITICAL)        │
 │    • Calculate confidence score (0-100%)                        │
-│    • Build evidence list from all enrichment data              │
+│    • Build evidence list from all enrichment data               │
 │    • Determine if detection meets alert threshold               │
 │    • Filter out low-priority events                             │
 └────────────────────────┬────────────────────────────────────────┘
