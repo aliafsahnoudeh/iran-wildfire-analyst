@@ -11,6 +11,9 @@ LogLevels = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 # get the environment variable for log level called LOG_LEVEL
 import os
 
+from dotenv import load_dotenv
+
+load_dotenv()
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 
