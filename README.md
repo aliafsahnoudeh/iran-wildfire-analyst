@@ -170,6 +170,9 @@ uv run python -m src.pipeline.cli --once --dry-run
 
 # Custom bounding box
 uv run python -m src.pipeline.cli --once --bbox 44,25,63,40
+
+# Good example for testing:
+uv run python -m src.pipeline.cli --once --since 2025-11-19T00:00:00 --until 2025-11-19T23:59:59 --dry-run
 ```
 
 ## Telegram Setup
