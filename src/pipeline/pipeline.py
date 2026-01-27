@@ -184,30 +184,6 @@ async def _write_artifacts(context, output_path: Path, run_id: str):
                 detections_file.write_text(json.dumps(detections_data, indent=2))
                 logger.info(f"Wrote {len(detections)} detections to {detections_file}")
 
-    # Fuel-positive detections
-    if "fuel" in context.results:
-        fuel_result = context.results["fuel"]
-        if fuel_result.output:
-            fuel_detections = fuel_result.output.get("detections", [])
-            if fuel_detections:
-                fuel_file = output_path / f"fuel_detections_{timestamp}.json"
-                fuel_data = [
-                    {
-                        "detection_id": d.detection_id,
-                        "latitude": d.latitude,
-                        "longitude": d.longitude,
-                        "acq_datetime": d.acq_datetime.isoformat(),
-                        "frp": d.frp,
-                        "confidence": d.confidence,
-                        "burnable_ratio": d.burnable_ratio,
-                    }
-                    for d in fuel_detections
-                ]
-                fuel_file.write_text(json.dumps(fuel_data, indent=2))
-                logger.info(
-                    f"Wrote {len(fuel_detections)} fuel-positive detections to {fuel_file}"
-                )
-
     # Scored detections (fully enriched)
     if "score_and_decide" in context.results:
         score_result = context.results["score_and_decide"]
