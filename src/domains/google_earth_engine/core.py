@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from typing import Optional
 
 import pandas as pd
+from dotenv import load_dotenv
 
 try:
     import ee  # type: ignore
@@ -13,10 +15,14 @@ except ImportError:  # GEE is optional
     ee = None
 
 
+load_dotenv()
+GOOGLE_EARTH_ENGINE_PROJECT = os.getenv("GOOGLE_EARTH_ENGINE_PROJECT")
+
+
 def init_earth_engine(
     service_account: Optional[str] = None,
     key_path: Optional[str] = None,
-    project: Optional[str] = "tactile-cinema-294209",
+    project: Optional[str] = GOOGLE_EARTH_ENGINE_PROJECT,
 ) -> None:
     """
     Initialize Google Earth Engine.
@@ -59,8 +65,8 @@ def _ensure_ee_initialized() -> None:
         ) from exc
 
 
-# 4.a ESA WorldCover land cover class at a point
-#     Dataset: ESA/WorldCover/v200 (band: "Map")
+#   ESA WorldCover land cover class at a point
+#   Dataset: ESA/WorldCover/v200 (band: "Map")
 WORLD_COVER_COLLECTION_ID = "ESA/WorldCover/v200"
 
 
@@ -116,7 +122,7 @@ def get_worldcover_class(
     return int(value)
 
 
-# 4.b MODIS NDVI time series (MODIS/061/MOD13Q1, band "NDVI")
+# MODIS NDVI time series (MODIS/061/MOD13Q1, band "NDVI")
 
 MODIS_NDVI_COLLECTION_ID = "MODIS/061/MOD13Q1"
 
@@ -194,7 +200,7 @@ def get_modis_ndvi_timeseries(
     return df
 
 
-# 4.c Fire Weather Index from GFWED (ce-merra2_fwi-daily)
+# Fire Weather Index from GFWED (ce-merra2_fwi-daily)
 # NOTE: This dataset requires Climate Engine Pro subscription and is NOT available
 # with free Google Earth Engine accounts.
 GFWED_FWI_COLLECTION_ID = "projects/climate-engine-pro/assets/ce-merra2_fwi-daily"

@@ -1,5 +1,3 @@
-# https://open-meteo.com/en/docs
-
 import datetime as dt
 from typing import Any, Dict, Iterable, Optional
 

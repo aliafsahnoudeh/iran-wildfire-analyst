@@ -4,17 +4,9 @@ This module provides functions to access Earth Engine datasets for wildfire anal
 
 ## Setup
 
-### 1. Install Dependencies
+### 1. Authenticate
 
-```bash
-pip install earthengine-api
-# or with uv
-uv pip install earthengine-api
-```
-
-### 2. Authenticate
-
-Run this command once to authenticate with your Google Earth Engine account:
+Run this command once in an active environment to authenticate with your Google Earth Engine account:
 
 ```bash
 earthengine authenticate
@@ -22,7 +14,7 @@ earthengine authenticate
 
 This will open a browser window for you to log in and generate credentials.
 
-### 3. Get Your Project ID
+### 2. Get Your Project ID
 
 - Go to [Google Earth Engine Console](https://console.cloud.google.com/earth-engine)
 - Note your project ID (shown in the console)
@@ -139,28 +131,6 @@ Get Fire Weather Index time series (requires Climate Engine Pro subscription).
 - [MODIS NDVI (MOD13Q1.061)](https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MOD13Q1)
 - [Earth Engine Python API Guide](https://developers.google.com/earth-engine/guides/python_install)
 - [Earth Engine Authentication](https://developers.google.com/earth-engine/guides/auth)
-
-## Troubleshooting
-
-### "No project found" error
-
-Make sure to pass your project ID to `init_earth_engine()`:
-
-```python
-init_earth_engine(project='your-project-id')
-```
-
-### Authentication errors
-
-Re-run the authentication command:
-
-```bash
-earthengine authenticate
-```
-
-### Dataset not accessible
-
-Some datasets require additional permissions or paid subscriptions. The GFWED Fire Weather Index requires Climate Engine Pro.
 
 ## Limitations
 
