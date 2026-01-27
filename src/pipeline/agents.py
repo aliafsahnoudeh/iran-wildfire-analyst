@@ -354,9 +354,6 @@ async def fuel_agent(context: DAGContext) -> dict[str, Any]:
             f"Processing fuel chunk {i // chunk_size + 1}/{(len(detections) + chunk_size - 1) // chunk_size}"
         )
 
-        if i >= 1:
-            break  # TEMP: process only first chunk for testing
-
         for det in chunk:
             for attempt in range(max_retries):
                 try:
