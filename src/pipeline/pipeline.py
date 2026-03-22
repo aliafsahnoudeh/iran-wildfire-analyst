@@ -16,6 +16,7 @@ from .agents import (
 )
 from .dag import DAGExecutor, DAGNode
 from .logger import get_logger
+from .map_builder import build_fire_map
 from .notifiers import report_writer_agent, telegram_notifier_agent
 from .storage import StateStore
 
@@ -183,6 +184,19 @@ async def _write_artifacts(context, output_path: Path, run_id: str):
                 ]
                 detections_file.write_text(json.dumps(detections_data, indent=2))
                 logger.info(f"Wrote {len(detections)} detections to {detections_file}")
+
+    # Determine best available detections for the fire map
+    map_detections = []
+    if "score_and_decide" in context.results:
+        sr = context.results["score_and_decide"]
+        if sr.output:
+            map_detections = sr.output.get("detections", [])
+    if not map_detections and "filter_and_normalize" in context.results:
+        fn = context.results["filter_and_normalize"]
+        if fn.output:
+            map_detections = fn.output.get("detections", [])
+    if map_detections:
+        build_fire_map(map_detections, output_path, timestamp)
 
     # Scored detections (fully enriched)
     if "score_and_decide" in context.results:
