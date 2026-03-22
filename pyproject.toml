@@ -8,6 +8,7 @@ dependencies = [
     "dotenv>=0.9.9",
     "earthengine-api>=1.7.1",
     "flake8-pyproject>=1.2.4",
+    "folium>=0.19.5",
     "google-genai>=1.52.0",
     "httpx>=0.28.1",
     "is-in-iran>=0.1.0",
